@@ -134,7 +134,11 @@ def main():
     else:
         tg = Telegram(os.environ["TG_TOKEN"], cfg["chat_id"])
         ig = Instagram(os.environ.get("IG_TOKEN", ""), os.environ.get("IG_USER_ID", ""))
-    if "--whoami" in sys.argv:
+    if "--whoami" in sys.argv:  # setup check: also confirm the Instagram key works (reads only)
+        try:
+            print("instagram account:", ig._call(ig.user_id, fields="username,name").get("username"))
+        except Exception as e:  # noqa: BLE001
+            print("instagram check failed:", e)
         for u in tg.get_updates(0):
             chat = (u.get("message") or {}).get("chat", {})
             print("chat id:", chat.get("id"), chat.get("first_name", ""))
