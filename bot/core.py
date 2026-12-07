@@ -71,29 +71,47 @@ def _handle_callback(state, cb, manifest, actions):
     action, _, key = cb.get("data", "").partition("|")
     slot = state["slots"].get(key)
 
-    def answer(t):
-        actions.append(Action("answer_callback", key, {"id": cb["id"], "text": t}))
+    def answer(t, clear=True):
+        # Taps are read up to 15 minutes late, so run.py also removes the buttons and sends `t` as a message.
+        actions.append(Action("answer_callback", key, {"id": cb["id"], "text": t, "clear": clear,
+                                                       "message_id": cb.get("message", {}).get("message_id")}))
 
     if slot is None:
         return answer("هذا المنشور لم يعد موجودًا")
+    kind = key.split(" ")[1]
+    if slot["status"] == "uncertain":
+        if action == "done":
+            return _mark_posted(state, key, slot, "", answer)
+        if action == "retry":
+            slot["status"] = "approved"
+            return answer("🔁 سأحاول النشر مرة أخرى الآن")
+        return answer("أجب أولًا: هل ظهر على إنستغرام؟", clear=False)
     if slot["status"] == "posted":
         return answer("نُشر مسبقًا")
     if slot["status"] in ("missed", "skipped"):
         return answer("فات موعده؛ سيعود في المعاينة القادمة")
-    kind = key.split(" ")[1]
     if action == "ok":
         caption = _caption(slot, _item(manifest, kind, slot["item"]))
         if caption is not None and len(caption) > MAX_CAPTION:
-            return answer(f"النص أطول من {MAX_CAPTION} حرفًا بـ {len(caption) - MAX_CAPTION}؛ اضغط ✏️ عدّل")
+            return answer(f"النص أطول من {MAX_CAPTION} حرفًا بـ {len(caption) - MAX_CAPTION}؛ اضغط ✏️ عدّل", clear=False)
         slot["status"] = "approved"
-        answer("✅ تمت الموافقة، سيُنشر في موعده")
+        answer(f"✅ تمت الموافقة على ({key})، سيُنشر في موعده")
     elif action == "edit" and kind == "feed":
         state["awaiting_edit"] = key
-        answer("أرسل النص الجديد")
-        actions.append(_text("✏️ أرسل الآن النص الجديد كاملًا في رسالة واحدة، وسأعرضه عليك للموافقة."))
+        answer("✏️ أرسل الآن النص الجديد كاملًا في رسالة واحدة، وسأعرضه عليك للموافقة.")
     elif action == "skip":
         slot["status"] = "skipped"
-        answer("⏭ أُجّل؛ سيعود في المعاينة القادمة")
+        answer(f"⏭ أُجّل ({key})؛ سيعود في المعاينة القادمة")
+
+
+def _mark_posted(state, key, slot, link, answer=None):
+    kind = key.split(" ")[1]
+    slot["status"] = "posted"
+    slot["link"] = link
+    number = int(slot["item"].split("-")[1])
+    state[f"next_{kind}"] = max(state[f"next_{kind}"], number)  # ids are numbered 1.. in list order
+    if answer:
+        answer(f"تمام، سُجّل ({key}) منشورًا")
 
 
 def _handle_message(state, msg, cfg, manifest, actions):
@@ -152,21 +170,31 @@ def tick(state: dict, now: datetime, updates: list, manifest: dict, cfg: dict):
                         ended.append("المنشورات" if kind == "feed" else "الستوريات")
                     continue
                 state["slots"][key] = {"item": items[index]["id"], "status": "previewed", "caption": None,
-                                       "reminded": False, "errors": 0, "frames_done": 0}
+                                       "reminded": False, "errors": 0, "version": items[index].get("version"),
+                                       "frames_done": state.setdefault("carry_frames", {}).pop(items[index]["id"], 0)}
                 actions.append(_preview(cfg, manifest, key, state["slots"][key]))
             if ended:
                 actions.append(_text(f"🏁 انتهت {' و'.join(ended)} الجاهزة. أخبر Claude ليجهّز المزيد."))
 
     for key, slot in sorted(state["slots"].items()):
+        if slot["status"] == "publishing":  # an earlier run stopped in the middle of publishing
+            actions.append(_uncertain(key, slot, "توقف النشر في منتصفه"))
+            continue
         start = slot_time(cfg, key)
         if slot["status"] not in ("previewed", "approved") or now < start:
             continue
+        kind = key.split(" ")[1]
+        item = _item(manifest, kind, slot["item"])
         if now >= start + window:
             slot["status"] = "missed"
+            if kind == "story" and slot["frames_done"]:
+                state.setdefault("carry_frames", {})[slot["item"]] = slot["frames_done"]
             actions.append(_text(f"⌛ لم يُنشر ({key}) لأن موعده فات دون موافقة أو تعذّر نشره. سيعود في المعاينة القادمة."))
+        elif slot["status"] == "approved" and item.get("version") != slot.get("version"):
+            slot["status"], slot["version"] = "previewed", item.get("version")  # changed since the owner saw it
+            actions.append(_text(f"🔄 تغيّر ({key}) بعد موافقتك، فهذه نسخته الجديدة. وافق عليها من جديد."))
+            actions.append(_preview(cfg, manifest, key, slot))
         elif slot["status"] == "approved" and not state["paused"]:
-            kind = key.split(" ")[1]
-            item = _item(manifest, kind, slot["item"])
             actions.append(Action("publish", key, {"kind": kind, "item": item, "caption": _caption(slot, item),
                                                    "start_frame": slot["frames_done"]}))
         elif slot["status"] == "previewed" and not slot["reminded"]:
@@ -178,17 +206,30 @@ def tick(state: dict, now: datetime, updates: list, manifest: dict, cfg: dict):
     return state, actions
 
 
-def apply_publish_result(state: dict, key: str, ok: bool, info: str, frames_done: int | None = None):
+def _uncertain(key, slot, why):
+    slot["status"] = "uncertain"
+    return Action("send_text", key, {
+        "text": f"❓ لا أعرف إن كان ({key}) قد نُشر ({why}). افتح إنستغرام وتأكّد، ثم أخبرني. لن أنشره من جديد قبل جوابك.",
+        "buttons": [("✅ نعم، ظهر", f"done|{key}"), ("🔁 لا، أعد المحاولة", f"retry|{key}")]})
+
+
+def apply_publish_result(state: dict, key: str, ok: bool, info: str, frames_done: int | None = None,
+                         uncertain: bool = False, dry: bool = False):
+    """uncertain: Instagram may have published (the final call failed), so never retry by itself.
+    dry: practice run; the slot is closed but the list does not move on."""
     state = copy.deepcopy(state)
     slot = state["slots"][key]
     kind = key.split(" ")[1]
     if frames_done is not None:
         slot["frames_done"] = frames_done
-    if ok:
+    if uncertain:
+        return state, [_uncertain(key, slot, info)]
+    if ok and dry:
         slot["status"] = "posted"
-        slot["link"] = info
+        return state, [_text(f"(تجربة) هنا كان سيُنشر ({key}). لم يُنشر شيء فعلًا.")]
+    if ok:
+        _mark_posted(state, key, slot, info)
         number = int(slot["item"].split("-")[1])
-        state[f"next_{kind}"] = max(state[f"next_{kind}"], number)  # ids are numbered 1.. in list order
         if kind == "feed":
             return state, [_text(f"✅ تم نشر المنشور {number}\n{info}")]
         return state, [_text(f"✅ نُشرت الستوري {number}. أضفها إلى الـHighlight «حديث» من التطبيق.")]

@@ -67,6 +67,18 @@ class InstagramTests(unittest.TestCase):
         self.assertEqual(op.calls[0][2]["media_type"], "STORIES")
         self.assertEqual(op.calls[0][2]["image_url"], "https://x/s.jpg")
 
+    def test_permalink_failure_still_counts_as_published(self):
+        client, _ = ig([("/IGID/media_publish", {"id": "M1"}), ("/IGID/media", {"id": "C1"}),
+                        ("/C1?", {"status_code": "FINISHED"}), ("/M1?", {"error": {"message": "boom"}})])
+        self.assertEqual(client.publish_feed(["https://x/1.jpg"], "نص"), "")
+
+    def test_media_publish_error_is_uncertain(self):
+        from bot.instagram import PublishUncertain
+        client, _ = ig([("/IGID/media_publish", {"error": {"message": "timeout"}}), ("/IGID/media", {"id": "C1"}),
+                        ("/C1?", {"status_code": "FINISHED"})])
+        with self.assertRaises(PublishUncertain):
+            client.publish_feed(["https://x/1.jpg"], "نص")
+
     def test_container_error_raises(self):
         client, _ = ig([("/IGID/media", {"id": "C1"}), ("/C1?", {"status_code": "ERROR", "status": "bad image"})])
         with self.assertRaises(RuntimeError):

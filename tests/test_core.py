@@ -112,7 +112,7 @@ class Core(unittest.TestCase):
     def test_edit_flow_replaces_caption_and_repreviews(self):
         state, _ = self.preview_monday()
         state, actions = run(state, at(14, 15), [tap("edit|2026-12-14 feed")])
-        self.assertTrue(kinds(actions, "send_text"))
+        self.assertIn("أرسل", kinds(actions, "answer_callback")[0].payload["text"])
         state, actions = run(state, at(14, 15, 15), [text("نص معدّل", uid=2)])
         again = kinds(actions, "send_preview")
         self.assertEqual(len(again), 1)
@@ -194,6 +194,75 @@ class Core(unittest.TestCase):
         self.assertEqual(len(kinds(actions, "send_text")), 1)  # told once
         state, actions = run(state, at(15, 14, 5))
         self.assertEqual(kinds(actions, "send_text"), [])
+
+    def approved_and_due(self):
+        state, _ = self.preview_monday()
+        state, _ = run(state, at(14, 15), [tap("ok|2026-12-14 feed")])
+        return state
+
+    def test_publishing_leftover_becomes_uncertain_and_asks(self):
+        state = self.approved_and_due()
+        state["slots"]["2026-12-14 feed"]["status"] = "publishing"  # a run died mid-publish
+        state, actions = run(state, at(14, 21, 20))
+        self.assertEqual(kinds(actions, "publish"), [])
+        self.assertEqual(state["slots"]["2026-12-14 feed"]["status"], "uncertain")
+        asks = [a for a in kinds(actions, "send_text") if a.payload.get("buttons")]
+        self.assertEqual(len(asks), 1)
+
+    def test_uncertain_never_republishes_or_expires(self):
+        state = self.approved_and_due()
+        state, _ = core.apply_publish_result(state, "2026-12-14 feed", False, "timeout", uncertain=True)
+        self.assertEqual(state["slots"]["2026-12-14 feed"]["status"], "uncertain")
+        for hour in (21, 22, 23):
+            state, actions = run(state, at(14, hour, 30))
+            self.assertEqual(kinds(actions, "publish"), [])
+        state, _ = run(state, at(15, 1))
+        self.assertEqual(state["slots"]["2026-12-14 feed"]["status"], "uncertain")
+
+    def test_uncertain_done_button_marks_posted(self):
+        state = self.approved_and_due()
+        state, _ = core.apply_publish_result(state, "2026-12-14 feed", False, "timeout", uncertain=True)
+        state, _ = run(state, at(14, 22), [tap("done|2026-12-14 feed", uid=5)])
+        self.assertEqual(state["slots"]["2026-12-14 feed"]["status"], "posted")
+        self.assertEqual(state["next_feed"], 1)
+
+    def test_uncertain_retry_button_reapproves(self):
+        state = self.approved_and_due()
+        state, _ = core.apply_publish_result(state, "2026-12-14 feed", False, "timeout", uncertain=True)
+        state, actions = run(state, at(14, 22), [tap("retry|2026-12-14 feed", uid=5)])
+        self.assertEqual(len(kinds(actions, "publish")), 1)
+
+    def test_changed_item_after_approval_needs_new_approval(self):
+        state = self.approved_and_due()
+        changed = {"feed": [dict(MANIFEST["feed"][0], version="new")] + MANIFEST["feed"][1:], "stories": MANIFEST["stories"]}
+        state, actions = run(state, at(14, 21, 5), manifest=changed)
+        self.assertEqual(kinds(actions, "publish"), [])
+        self.assertEqual(state["slots"]["2026-12-14 feed"]["status"], "previewed")
+        self.assertEqual(len(kinds(actions, "send_preview")), 1)
+
+    def test_dry_run_does_not_advance(self):
+        state = self.approved_and_due()
+        state, _ = core.apply_publish_result(state, "2026-12-14 feed", True, "(تجربة)", dry=True)
+        self.assertEqual(state["next_feed"], 0)
+        self.assertEqual(state["slots"]["2026-12-14 feed"]["status"], "posted")
+
+    def test_tap_answer_clears_buttons_and_confirms(self):
+        state, _ = self.preview_monday()
+        upd = tap("ok|2026-12-14 feed")
+        upd["callback_query"]["message"]["message_id"] = 42
+        state, actions = run(state, at(14, 15), [upd])
+        ans = kinds(actions, "answer_callback")[0].payload
+        self.assertEqual(ans["message_id"], 42)
+        self.assertTrue(ans["clear"])
+
+    def test_partial_story_carries_frames_to_next_slot(self):
+        state, _ = self.preview_monday()
+        state, _ = run(state, at(14, 15), [tap("ok|2026-12-15 story")])
+        state, _ = run(state, at(15, 7, 5))
+        state, _ = core.apply_publish_result(state, "2026-12-15 story", False, "x", frames_done=1)
+        state, _ = run(state, at(15, 10, 5))  # missed
+        state, _ = run(state, at(16, 14, 5))  # Wednesday preview -> Thursday story
+        self.assertEqual(state["slots"]["2026-12-17 story"]["frames_done"], 1)
 
     def test_status_command_replies(self):
         state, actions = run(core.new_state(), at(14, 10), [text("/status")])

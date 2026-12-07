@@ -1,20 +1,21 @@
 """One run of the bot (GitHub runs it every 15 minutes).
 
 Environment: TG_TOKEN, TG_CHAT_ID, IG_TOKEN, IG_USER_ID (GitHub Secrets).
-  DRY_RUN=1   do everything except publish on Instagram (sends "(تجربة)" instead)
+  DRY_RUN=1   do everything except publish on Instagram (practice; the lists do not move on)
   OFFLINE=1   no network at all; print what would be done (for testing on a computer)
   FAKE_NOW    ISO time to pretend it is, e.g. 2026-12-14T21:05+04:00 (only with OFFLINE)
   --whoami    print the chat ids that wrote to the bot (to find TG_CHAT_ID), then stop
 """
 import json
 import os
+import subprocess
 import sys
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
 from bot import core
-from bot.instagram import Instagram
+from bot.instagram import Instagram, PublishUncertain
 from bot.telegram import Telegram
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,10 +35,36 @@ class Printer:
 
 
 def picture_urls(cfg, item, start=0):
-    return [f"https://raw.githubusercontent.com/{cfg['repo']}/{cfg['branch']}/{p}" for p in item["pics"]][start:]
+    tag = f"?v={item['version'][:10]}" if item.get("version") else ""  # a fixed picture gets a new link
+    return [f"https://raw.githubusercontent.com/{cfg['repo']}/{cfg['branch']}/{p}{tag}" for p in item["pics"]][start:]
 
 
-def preview(tg, cfg, a, state):
+def fetch_updates(tg, offset):
+    try:
+        return tg.get_updates(offset)
+    except Exception:  # noqa: BLE001 - Telegram down must not stop approved posts from going out
+        traceback.print_exc()
+        return []
+
+
+def save(state):
+    STATE.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def push_state():
+    """Commit and push state.json now. True if it reached GitHub (always True off GitHub)."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return True
+    git = lambda *a: subprocess.run(["git", *a], cwd=ROOT, capture_output=True, text=True).returncode == 0  # noqa: E731
+    git("add", "state.json")
+    git("commit", "-m", "bot state (publishing)")
+    for _ in range(3):
+        if git("pull", "--rebase", "origin", "main") and git("push", "origin", "HEAD:main"):
+            return True
+    return False
+
+
+def preview(tg, cfg, a):
     p, item = a.payload, a.payload["item"]
     number = int(item["id"].split("-")[1])
     if not p["caption_only"]:
@@ -56,15 +83,24 @@ def preview(tg, cfg, a, state):
     tg.send_text(f"{head}\n\n{body}", buttons=buttons)
 
 
-def publish(ig, tg, cfg, a, state, dry):
+def publish(ig, tg, cfg, a, state, dry, push=push_state, save=save):
     p, item = a.payload, a.payload["item"]
     if dry:
-        tg.send_text(f"(تجربة) كان سيُنشر الآن: {a.slot} — {item['title']}")
-        return core.apply_publish_result(state, a.slot, True, "(تجربة — لم يُنشر فعلًا)", len(item["pics"]))
+        return core.apply_publish_result(state, a.slot, True, "", len(item["pics"]), dry=True)
+    slot = state["slots"][a.slot]
+    slot["status"] = "publishing"  # if this run dies from here on, the next run asks instead of posting again
+    save(state)
+    if not push():
+        slot["status"] = "approved"  # could not record it, so do not publish now; next run tries again
+        save(state)
+        return state, []
     if p["kind"] == "feed":
         try:
             link = ig.publish_feed(picture_urls(cfg, item), p["caption"])
-        except Exception as e:  # noqa: BLE001 - reported to the user, retried next run
+        except PublishUncertain as e:
+            return core.apply_publish_result(state, a.slot, False, str(e), uncertain=True)
+        except Exception as e:  # noqa: BLE001 - nothing went out; reported, retried next run
+            slot["status"] = "approved"
             return core.apply_publish_result(state, a.slot, False, str(e))
         return core.apply_publish_result(state, a.slot, True, link)
     done = p["start_frame"]
@@ -72,22 +108,27 @@ def publish(ig, tg, cfg, a, state, dry):
         for url in picture_urls(cfg, item, done):
             ig.publish_story(url)
             done += 1
-            state["slots"][a.slot]["frames_done"] = done
-            save(state)  # a frame that is up is never posted twice
+            slot["frames_done"] = done
+            save(state)
+    except PublishUncertain as e:
+        return core.apply_publish_result(state, a.slot, False, str(e), done, uncertain=True)
     except Exception as e:  # noqa: BLE001
+        slot["status"] = "approved"
         return core.apply_publish_result(state, a.slot, False, str(e), done)
     return core.apply_publish_result(state, a.slot, True, "", done)
 
 
-def save(state):
-    STATE.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+def send(tg, action):
+    tg.send_text(action.payload["text"], buttons=action.payload.get("buttons"))
 
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     cfg = json.loads((ROOT / "bot" / "config.json").read_text(encoding="utf-8"))
     cfg["chat_id"] = os.environ.get("TG_CHAT_ID", "")
-    offline, dry = os.environ.get("OFFLINE") == "1", os.environ.get("DRY_RUN") == "1"
+    cfg["repo"] = os.environ.get("GITHUB_REPOSITORY") or cfg["repo"]
+    offline = os.environ.get("OFFLINE") == "1"
+    dry = os.environ.get("DRY_RUN", "").strip().lower() in ("1", "true", "yes")
     if offline:
         tg = ig = Printer()
     else:
@@ -102,25 +143,32 @@ def main():
     state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else core.new_state()
     now = datetime.fromisoformat(os.environ["FAKE_NOW"]) if offline and os.environ.get("FAKE_NOW") else datetime.now(timezone.utc)
 
-    state, actions = core.tick(state, now, tg.get_updates(state["tg_offset"]), manifest, cfg)
+    state, actions = core.tick(state, now, fetch_updates(tg, state["tg_offset"]), manifest, cfg)
     save(state)
     for a in actions:
         try:
             if a.kind == "send_preview":
                 try:
-                    preview(tg, cfg, a, state)
+                    preview(tg, cfg, a)
                 except Exception:
                     if not a.payload["caption_only"]:
                         state["slots"].pop(a.slot, None)  # never shown, so try again next run
                     raise
             elif a.kind == "send_text":
-                tg.send_text(a.payload["text"])
+                send(tg, a)
             elif a.kind == "answer_callback":
-                tg.answer_callback(a.payload["id"], a.payload["text"])
+                p = a.payload
+                for step in (lambda: tg.answer_callback(p["id"], p["text"][:190]),
+                             lambda: p["clear"] and p["message_id"] and tg.remove_buttons(p["message_id"]),
+                             lambda: tg.send_text(p["text"])):
+                    try:
+                        step()
+                    except Exception:  # noqa: BLE001 - an old tap can no longer be answered; the message still goes
+                        traceback.print_exc()
             elif a.kind == "publish":
                 state, more = publish(ig, tg, cfg, a, state, dry)
                 for m in more:
-                    tg.send_text(m.payload["text"])
+                    send(tg, m)
         except Exception:  # noqa: BLE001 - one failed message must not stop the rest
             traceback.print_exc()
         save(state)

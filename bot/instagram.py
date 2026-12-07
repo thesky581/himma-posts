@@ -8,6 +8,10 @@ import urllib.request
 GRAPH = "https://graph.facebook.com/v23.0"
 
 
+class PublishUncertain(RuntimeError):
+    """The final publish call failed, but Instagram may have published the post anyway."""
+
+
 class Instagram:
     def __init__(self, token, user_id, opener=urllib.request.urlopen, sleep=time.sleep, graph=GRAPH):
         self.token, self.user_id, self.opener, self.sleep, self.graph = token, user_id, opener, sleep, graph
@@ -43,7 +47,10 @@ class Instagram:
 
     def _publish(self, container):
         self._wait(container)
-        return self._call(f"{self.user_id}/media_publish", "POST", creation_id=container)["id"]
+        try:
+            return self._call(f"{self.user_id}/media_publish", "POST", creation_id=container)["id"]
+        except Exception as e:  # Instagram may have published anyway: never retry by itself
+            raise PublishUncertain(str(e)) from None
 
     def publish_feed(self, urls: list, caption: str) -> str:
         """Single picture or carousel (2-10). Returns the post's link."""
@@ -55,7 +62,10 @@ class Instagram:
                 self._wait(child)
             container = self._container(media_type="CAROUSEL", children=",".join(children), caption=caption)
         media = self._publish(container)
-        return self._call(media, fields="permalink").get("permalink", "")
+        try:  # the post is up; failing to fetch its link must not count as a failure
+            return self._call(media, fields="permalink").get("permalink", "")
+        except Exception:  # noqa: BLE001
+            return ""
 
     def publish_story(self, url: str) -> str:
         return self._publish(self._container(image_url=url, media_type="STORIES"))

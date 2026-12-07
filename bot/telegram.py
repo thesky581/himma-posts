@@ -35,5 +35,9 @@ class Telegram:
             params["reply_markup"] = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in buttons]]}
         return self.call("sendMessage", **params).get("message_id")
 
+    def remove_buttons(self, message_id):
+        self.call("editMessageReplyMarkup", chat_id=self.chat_id, message_id=message_id,
+                  reply_markup={"inline_keyboard": []})
+
     def answer_callback(self, callback_id, text):
         self.call("answerCallbackQuery", callback_query_id=callback_id, text=text)
