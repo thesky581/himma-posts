@@ -1,0 +1,198 @@
+"""The bot's decisions, with no network: what to preview, what the user's replies mean, what to publish.
+
+tick() is called every ~15 minutes with the time and the new Telegram updates; it returns the new state
+and a list of Actions for run.py to carry out. Nothing is ever published unless its slot is "approved".
+"""
+import copy
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+MAX_CAPTION = 2200
+DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+KEEP_DAYS = 14
+
+
+@dataclass
+class Action:
+    kind: str                      # send_preview | send_text | publish | answer_callback
+    slot: str | None = None
+    payload: dict = field(default_factory=dict)
+
+
+def new_state() -> dict:
+    return {"next_feed": 0, "next_story": 0, "tg_offset": 0, "paused": False,
+            "awaiting_edit": None, "done_notified": [], "slots": {}}
+
+
+def _clock(cfg, hhmm, day):
+    h, m = map(int, hhmm.split(":"))
+    return datetime(day.year, day.month, day.day, h, m, tzinfo=timezone(timedelta(hours=cfg["utc_offset"])))
+
+
+def slot_time(cfg, slot):
+    day, kind = slot.split(" ")
+    return _clock(cfg, cfg["feed_time"] if kind == "feed" else cfg["story_time"], datetime.fromisoformat(day))
+
+
+def _item(manifest, kind, item_id):
+    return next(i for i in manifest["feed" if kind == "feed" else "stories"] if i["id"] == item_id)
+
+
+def _caption(slot, item):
+    return slot["caption"] if slot.get("caption") is not None else item.get("caption")
+
+
+def _preview(cfg, manifest, key, slot, caption_only=False):
+    kind = key.split(" ")[1]
+    item = _item(manifest, kind, slot["item"])
+    caption = _caption(slot, item)
+    when = slot_time(cfg, key)
+    return Action("send_preview", key, {
+        "kind": kind, "item": item, "caption": caption, "caption_only": caption_only,
+        "can_approve": caption is None or len(caption) <= MAX_CAPTION,
+        "when": f"{when:%Y-%m-%d} {when:%H:%M}"})
+
+
+def _text(t):
+    return Action("send_text", None, {"text": t})
+
+
+def _status_text(state, manifest):
+    f, s = state["next_feed"], state["next_story"]
+    lines = ["⏸ النشر متوقف مؤقتًا (/resume للاستئناف)" if state["paused"] else "▶️ النشر يعمل",
+             f"المنشور التالي: {f + 1} من {len(manifest['feed'])}",
+             f"الستوري التالية: {s + 1} من {len(manifest['stories'])}"]
+    waiting = [k for k, v in sorted(state["slots"].items()) if v["status"] in ("previewed", "approved")]
+    lines += [f"{k}: {'✅ موافق عليه' if state['slots'][k]['status'] == 'approved' else 'بانتظار موافقتك'}" for k in waiting]
+    return "\n".join(lines)
+
+
+def _handle_callback(state, cb, manifest, actions):
+    action, _, key = cb.get("data", "").partition("|")
+    slot = state["slots"].get(key)
+
+    def answer(t):
+        actions.append(Action("answer_callback", key, {"id": cb["id"], "text": t}))
+
+    if slot is None:
+        return answer("هذا المنشور لم يعد موجودًا")
+    if slot["status"] == "posted":
+        return answer("نُشر مسبقًا")
+    if slot["status"] in ("missed", "skipped"):
+        return answer("فات موعده؛ سيعود في المعاينة القادمة")
+    kind = key.split(" ")[1]
+    if action == "ok":
+        caption = _caption(slot, _item(manifest, kind, slot["item"]))
+        if caption is not None and len(caption) > MAX_CAPTION:
+            return answer(f"النص أطول من {MAX_CAPTION} حرفًا بـ {len(caption) - MAX_CAPTION}؛ اضغط ✏️ عدّل")
+        slot["status"] = "approved"
+        answer("✅ تمت الموافقة، سيُنشر في موعده")
+    elif action == "edit" and kind == "feed":
+        state["awaiting_edit"] = key
+        answer("أرسل النص الجديد")
+        actions.append(_text("✏️ أرسل الآن النص الجديد كاملًا في رسالة واحدة، وسأعرضه عليك للموافقة."))
+    elif action == "skip":
+        slot["status"] = "skipped"
+        answer("⏭ أُجّل؛ سيعود في المعاينة القادمة")
+
+
+def _handle_message(state, msg, cfg, manifest, actions):
+    t = (msg.get("text") or "").strip()
+    if t == "/pause":
+        state["paused"] = True
+        actions.append(_text("⏸ أوقفت النشر والمعاينات. أرسل /resume للاستئناف."))
+    elif t == "/resume":
+        state["paused"] = False
+        actions.append(_text("▶️ استُؤنف النشر."))
+    elif t in ("/status", "/start"):
+        actions.append(_text(_status_text(state, manifest)))
+    elif t and state["awaiting_edit"]:
+        key = state["awaiting_edit"]
+        state["awaiting_edit"] = None
+        slot = state["slots"].get(key)
+        if slot and slot["status"] in ("previewed", "approved"):
+            slot["caption"] = t
+            slot["status"] = "previewed"
+            actions.append(_preview(cfg, manifest, key, slot, caption_only=True))
+
+
+def tick(state: dict, now: datetime, updates: list, manifest: dict, cfg: dict):
+    state = copy.deepcopy(state)
+    actions = []
+    now = now.astimezone(timezone(timedelta(hours=cfg["utc_offset"])))
+    window = timedelta(hours=cfg["window_hours"])
+
+    for u in updates:
+        state["tg_offset"] = max(state["tg_offset"], u["update_id"] + 1)
+        cb, msg = u.get("callback_query"), u.get("message")
+        chat = (cb or {}).get("message", {}).get("chat", {}).get("id") if cb else (msg or {}).get("chat", {}).get("id")
+        if str(chat) != str(cfg["chat_id"]):
+            continue
+        if cb:
+            _handle_callback(state, cb, manifest, actions)
+        elif msg:
+            _handle_message(state, msg, cfg, manifest, actions)
+
+    if not state["paused"]:
+        today = now.date()
+        if now >= _clock(cfg, cfg["preview"], today):
+            due = [(f"{today} feed", "feed")]
+            tomorrow = today + timedelta(days=1)
+            if DAY_NAMES[tomorrow.weekday()] in cfg["story_days"]:
+                due.append((f"{tomorrow} story", "story"))
+            ended = []
+            for key, kind in due:
+                items = manifest["feed" if kind == "feed" else "stories"]
+                index = state[f"next_{kind}"]
+                if key in state["slots"] or now >= slot_time(cfg, key) + window:
+                    continue
+                if index >= len(items):
+                    if kind not in state["done_notified"]:
+                        state["done_notified"].append(kind)
+                        ended.append("المنشورات" if kind == "feed" else "الستوريات")
+                    continue
+                state["slots"][key] = {"item": items[index]["id"], "status": "previewed", "caption": None,
+                                       "reminded": False, "errors": 0, "frames_done": 0}
+                actions.append(_preview(cfg, manifest, key, state["slots"][key]))
+            if ended:
+                actions.append(_text(f"🏁 انتهت {' و'.join(ended)} الجاهزة. أخبر Claude ليجهّز المزيد."))
+
+    for key, slot in sorted(state["slots"].items()):
+        start = slot_time(cfg, key)
+        if slot["status"] not in ("previewed", "approved") or now < start:
+            continue
+        if now >= start + window:
+            slot["status"] = "missed"
+            actions.append(_text(f"⌛ لم يُنشر ({key}) لأن موعده فات دون موافقة أو تعذّر نشره. سيعود في المعاينة القادمة."))
+        elif slot["status"] == "approved" and not state["paused"]:
+            kind = key.split(" ")[1]
+            item = _item(manifest, kind, slot["item"])
+            actions.append(Action("publish", key, {"kind": kind, "item": item, "caption": _caption(slot, item),
+                                                   "start_frame": slot["frames_done"]}))
+        elif slot["status"] == "previewed" and not slot["reminded"]:
+            slot["reminded"] = True
+            actions.append(_text(f"⏰ حان موعد ({key}) ولم توافق عليه بعد. إن وافقت خلال {cfg['window_hours']} ساعات نُشر فورًا."))
+
+    oldest = (now - timedelta(days=KEEP_DAYS)).date().isoformat()
+    state["slots"] = {k: v for k, v in state["slots"].items() if k[:10] >= oldest}
+    return state, actions
+
+
+def apply_publish_result(state: dict, key: str, ok: bool, info: str, frames_done: int | None = None):
+    state = copy.deepcopy(state)
+    slot = state["slots"][key]
+    kind = key.split(" ")[1]
+    if frames_done is not None:
+        slot["frames_done"] = frames_done
+    if ok:
+        slot["status"] = "posted"
+        slot["link"] = info
+        number = int(slot["item"].split("-")[1])
+        state[f"next_{kind}"] = max(state[f"next_{kind}"], number)  # ids are numbered 1.. in list order
+        if kind == "feed":
+            return state, [_text(f"✅ تم نشر المنشور {number}\n{info}")]
+        return state, [_text(f"✅ نُشرت الستوري {number}. أضفها إلى الـHighlight «حديث» من التطبيق.")]
+    slot["errors"] = slot.get("errors", 0) + 1
+    if slot["errors"] > 1:  # told once; the "missed" message follows if it never works
+        return state, []
+    return state, [_text(f"⚠️ تعذّر النشر ({key}): {info}\nسأحاول مرة أخرى بعد ربع ساعة.")]
