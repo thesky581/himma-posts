@@ -120,15 +120,18 @@ def preview(tg, cfg, a):
 
 def hand_over(tg, a, state):
     """Manual mode: the owner adds Instagram music by hand, so send the ready post instead of publishing it."""
-    p, item = a.payload, a.payload["item"]
-    number = int(item["id"].split("-")[1])
-    tg.send_album([ROOT / x for x in item["pics"]])
-    tg.send_text(p["caption"])
-    tip = f"\n🎵 صوت مقترح: ابحث في موسيقى إنستغرام عن «{item['sound']['label'].split('،')[0]}»" if item.get("sound") else ""
-    tg.send_text(f"📲 حان وقت المنشور {number}: احفظ الصور، وانسخ النص الذي فوق هذه الرسالة، ثم انشره من إنستغرام وأضف الصوت.{tip}")
+    send_ready(tg, a.payload["item"], a.payload["caption"])
     state = json.loads(json.dumps(state))
     core._mark_posted(state, a.slot, state["slots"][a.slot], "")
     return state, []
+
+
+def send_ready(tg, item, caption):
+    number = int(item["id"].split("-")[1])
+    tg.send_album([ROOT / x for x in item["pics"]])
+    tg.send_text(caption)
+    tip = f"\n🎵 صوت مقترح: ابحث في موسيقى إنستغرام عن «{item['sound']['label'].split('،')[0]}»" if item.get("sound") else ""
+    tg.send_text(f"📲 حان وقت المنشور {number}: احفظ الصور، وانسخ النص الذي فوق هذه الرسالة، ثم انشره من إنستغرام وأضف الصوت.{tip}")
 
 
 def publish(ig, tg, cfg, a, state, dry, push=push_state, save=save):
@@ -201,6 +204,10 @@ def main():
     for entry in manifest["feed"]:
         entry["sound"] = sounds.get(entry["id"])  # the recitation that goes with the post, if any
     state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else core.new_state()
+    if "--send" in sys.argv:  # try-out: send a ready post now (version 1 caption); changes nothing
+        item = next(i for i in manifest["feed"] if i["id"] == sys.argv[sys.argv.index("--send") + 1])
+        send_ready(tg, item, item["caption"])
+        return
     now = datetime.fromisoformat(os.environ["FAKE_NOW"]) if offline and os.environ.get("FAKE_NOW") else datetime.now(timezone.utc)
 
     state, actions = core.tick(state, now, fetch_updates(tg, state["tg_offset"]), manifest, cfg)
