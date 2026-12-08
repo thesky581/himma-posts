@@ -1,0 +1,48 @@
+name: sound-sample
+
+# Manual test: builds one post as still videos with a sound, sends them to Telegram, and asks Instagram
+# to prepare (NOT publish) them. Nothing is posted.
+on:
+  workflow_dispatch:
+    inputs:
+      item:
+        description: "Post id"
+        default: "feed-001"
+      sound:
+        description: "Sound file in the repo"
+        default: "sounds/alafasy-096014.mp3"
+
+permissions:
+  contents: write
+
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Make the videos
+        run: python -m bot.sample build "${{ inputs.item }}" "${{ inputs.sound }}"
+      - name: Put them online (branch 'media', replaced each time)
+        id: media
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd media
+          git init -q -b media
+          git config user.name "himma-bot"
+          git config user.email "himma-bot@users.noreply.github.com"
+          git add . && git commit -qm "media"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" media
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Send to Telegram and test with Instagram
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          MEDIA_SHA: ${{ steps.media.outputs.sha }}
+        run: python -m bot.sample check "${{ inputs.item }}"

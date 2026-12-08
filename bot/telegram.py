@@ -33,7 +33,7 @@ class Telegram:
             parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
         for name, path in files.items():
             parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{Path(path).name}"\r\n'
-                         f"Content-Type: image/jpeg\r\n\r\n".encode() + Path(path).read_bytes() + b"\r\n")
+                         f"Content-Type: {'video/mp4' if Path(path).suffix == '.mp4' else 'image/jpeg'}\r\n\r\n".encode() + Path(path).read_bytes() + b"\r\n")
         body = b"".join(parts) + f"--{boundary}--\r\n".encode()
         req = urllib.request.Request(self.base + method, data=body, method="POST",
                                      headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
@@ -50,9 +50,11 @@ class Telegram:
         """Uploads the picture files themselves (Telegram cannot always fetch them from a link)."""
         paths = list(paths)[:10]
         if len(paths) == 1:
-            self._upload("sendPhoto", {"chat_id": self.chat_id}, {"photo": paths[0]})
+            kind = "video" if Path(paths[0]).suffix == ".mp4" else "photo"
+            self._upload(f"send{kind.title()}", {"chat_id": self.chat_id}, {kind: paths[0]})
         else:
-            media = [{"type": "photo", "media": f"attach://p{i}"} for i in range(len(paths))]
+            media = [{"type": "video" if Path(p).suffix == ".mp4" else "photo", "media": f"attach://p{i}"}
+                     for i, p in enumerate(paths)]
             self._upload("sendMediaGroup", {"chat_id": self.chat_id, "media": json.dumps(media)},
                          {f"p{i}": p for i, p in enumerate(paths)})
 
