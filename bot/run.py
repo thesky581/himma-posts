@@ -85,7 +85,7 @@ def preview(tg, cfg, a):
     number = int(item["id"].split("-")[1])
     if not p["caption_only"]:
         album = [ROOT / p for p in item["pics"]]
-        if item.get("sound"):
+        if item.get("sound") and not cfg.get("manual"):
             try:
                 album = sound_videos(cfg, item)[0]
                 tg.send_text(f"🎧 الصوت: {item['sound']['label']} (اضغط على الفيديو لتسمعه)")
@@ -118,8 +118,23 @@ def preview(tg, cfg, a):
     tg.send_text(f"{head}\n\n{body}\n\n{tag}", buttons=buttons)
 
 
+def hand_over(tg, a, state):
+    """Manual mode: the owner adds Instagram music by hand, so send the ready post instead of publishing it."""
+    p, item = a.payload, a.payload["item"]
+    number = int(item["id"].split("-")[1])
+    tg.send_album([ROOT / x for x in item["pics"]])
+    tg.send_text(p["caption"])
+    tip = f"\n🎵 صوت مقترح: ابحث في موسيقى إنستغرام عن «{item['sound']['label'].split('،')[0]}»" if item.get("sound") else ""
+    tg.send_text(f"📲 حان وقت المنشور {number}: احفظ الصور، وانسخ النص الذي فوق هذه الرسالة، ثم انشره من إنستغرام وأضف الصوت.{tip}")
+    state = json.loads(json.dumps(state))
+    core._mark_posted(state, a.slot, state["slots"][a.slot], "")
+    return state, []
+
+
 def publish(ig, tg, cfg, a, state, dry, push=push_state, save=save):
     p, item = a.payload, a.payload["item"]
+    if p["kind"] == "feed" and cfg.get("manual"):
+        return hand_over(tg, a, state)
     if dry:
         return core.apply_publish_result(state, a.slot, True, "", len(item["pics"]), dry=True)
     slot = state["slots"][a.slot]

@@ -1,10 +1,15 @@
 {
- "utc_offset": 4,
- "preview": "14:00",
- "feed_time": "21:00",
- "story_time": "07:00",
- "story_days": ["Sun", "Tue", "Thu"],
- "window_hours": 3,
- "repo": "thesky581/himma-posts",
- "branch": "main"
+  "utc_offset": 4,
+  "preview": "14:00",
+  "feed_time": "21:00",
+  "story_time": "07:00",
+  "story_days": [
+    "Sun",
+    "Tue",
+    "Thu"
+  ],
+  "window_hours": 3,
+  "repo": "thesky581/himma-posts",
+  "branch": "main",
+  "manual": true
 }

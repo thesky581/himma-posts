@@ -83,6 +83,29 @@ class RunTests(unittest.TestCase):
         self.assertEqual(new["slots"]["2026-12-14 feed"]["status"], "posted")
 
 
+class ManualTests(unittest.TestCase):
+    def test_manual_mode_sends_the_ready_post_and_never_publishes(self):
+        sent = []
+
+        class TG:
+            def send_album(self, paths):
+                sent.append("album")
+
+            def send_text(self, text, buttons=None):
+                sent.append(text)
+
+        item = {"id": "feed-001", "title": "t", "pics": ["a.jpg"], "sound": {"label": "سورة النساء، الآية 108 — x"}}
+        state = {"next_feed": 0, "next_story": 0, "slots": {"2026-12-14 feed": {
+            "item": "feed-001", "status": "approved", "caption": None, "frames_done": 0}}}
+        action = run.core.Action("publish", "2026-12-14 feed", {"kind": "feed", "item": item, "caption": "النص",
+                                                                "start_frame": 0})
+        new, _ = run.publish(None, TG(), {"manual": True}, action, state, dry=True)
+        self.assertEqual(sent[:2], ["album", "النص"])
+        self.assertIn("سورة النساء", sent[2])
+        self.assertEqual(new["slots"]["2026-12-14 feed"]["status"], "posted")
+        self.assertEqual(new["next_feed"], 1)
+
+
 class TrackTests(unittest.TestCase):
     def tracks(self, lengths, slides, sound):
         from bot import media
