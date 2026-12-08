@@ -5,16 +5,6 @@
  "paused": false,
  "awaiting_edit": null,
  "done_notified": [],
- "slots": {
-  "2026-12-08 feed": {
-   "item": "feed-001",
-   "status": "previewed",
-   "caption": null,
-   "reminded": false,
-   "errors": 0,
-   "version": "392c44e1e9dfd575",
-   "frames_done": 0
-  }
- },
+ "slots": {},
  "carry_frames": {}
 }

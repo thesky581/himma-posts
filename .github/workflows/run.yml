@@ -35,6 +35,7 @@ jobs:
           IG_TOKEN: ${{ secrets.IG_TOKEN }}
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           DRY_RUN: ${{ vars.DRY_RUN }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: python -m bot.run ${{ inputs.whoami && '--whoami' || '' }}
       - name: Save state
         if: always()

@@ -67,5 +67,21 @@ class Instagram:
         except Exception:  # noqa: BLE001
             return ""
 
+    def publish_feed_videos(self, urls: list, caption: str) -> str:
+        """Pictures turned into still videos with sound: a carousel of videos, or a Reel if there is one."""
+        if len(urls) == 1:
+            container = self._container(media_type="REELS", video_url=urls[0], caption=caption, share_to_feed="true")
+        else:
+            children = [self._container(media_type="VIDEO", video_url=u, is_carousel_item="true") for u in urls]
+            for child in children:
+                self._wait(child, seconds=600)
+            container = self._container(media_type="CAROUSEL", children=",".join(children), caption=caption)
+        self._wait(container, seconds=600)
+        media = self._publish(container)
+        try:
+            return self._call(media, fields="permalink").get("permalink", "")
+        except Exception:  # noqa: BLE001
+            return ""
+
     def publish_story(self, url: str) -> str:
         return self._publish(self._container(image_url=url, media_type="STORIES"))

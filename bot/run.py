@@ -14,7 +14,7 @@ import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
-from bot import core
+from bot import core, media
 from bot.instagram import Instagram, PublishUncertain
 from bot.telegram import Telegram
 
@@ -64,11 +64,33 @@ def push_state():
     return False
 
 
+def sound_videos(cfg, item, online=False):
+    """The post's pictures as still videos with its recitation. online: also put them on the 'media'
+    branch and return Instagram-readable links."""
+    media.ensure_ffmpeg()
+    track = media.build_track(item["sound"], ROOT / "media-work" / item["id"])
+    folder = ROOT / "media"
+    subprocess.run(["rm", "-rf", str(folder)], check=False)
+    files = media.make_videos([ROOT / p for p in item["pics"]], track, folder / item["id"])
+    if not online:
+        return files, []
+    sha = media.push_media(folder, cfg["repo"], os.environ["GITHUB_TOKEN"])
+    raw = f"https://raw.githubusercontent.com/{cfg['repo']}/{sha}/{item['id']}"
+    return files, [f"{raw}/{f.name}" for f in files]
+
+
 def preview(tg, cfg, a):
     p, item = a.payload, a.payload["item"]
     number = int(item["id"].split("-")[1])
     if not p["caption_only"]:
-        tg.send_album([ROOT / p for p in item["pics"]])
+        album = [ROOT / p for p in item["pics"]]
+        if item.get("sound"):
+            try:
+                album = sound_videos(cfg, item)[0]
+                tg.send_text(f"🎧 الصوت: {item['sound']['label']} (اضغط على الفيديو لتسمعه)")
+            except Exception as e:  # noqa: BLE001 - still show the pictures; publishing will try again
+                tg.send_text(f"⚠️ لم أستطع تجهيز التلاوة للمعاينة: {e}")
+        tg.send_album(album)
     tag = f"({a.slot})"  # replying to a message with this tag edits the post
     if p["kind"] == "feed" and p.get("caption_h"):
         head = f"📅 منشور {p['when']} — رقم {number}: {item['title']}"
@@ -108,7 +130,10 @@ def publish(ig, tg, cfg, a, state, dry, push=push_state, save=save):
         return state, []
     if p["kind"] == "feed":
         try:
-            link = ig.publish_feed(picture_urls(cfg, item), p["caption"])
+            if item.get("sound"):
+                link = ig.publish_feed_videos(sound_videos(cfg, item, online=True)[1], p["caption"])
+            else:
+                link = ig.publish_feed(picture_urls(cfg, item), p["caption"])
         except PublishUncertain as e:
             return core.apply_publish_result(state, a.slot, False, str(e), uncertain=True)
         except Exception as e:  # noqa: BLE001 - nothing went out; reported, retried next run
@@ -156,6 +181,9 @@ def main():
             print("chat id:", chat.get("id"), chat.get("first_name", ""))
         return
     manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+    sounds = json.loads((ROOT / "sounds.json").read_text(encoding="utf-8")) if (ROOT / "sounds.json").exists() else {}
+    for entry in manifest["feed"]:
+        entry["sound"] = sounds.get(entry["id"])  # the recitation that goes with the post, if any
     state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else core.new_state()
     now = datetime.fromisoformat(os.environ["FAKE_NOW"]) if offline and os.environ.get("FAKE_NOW") else datetime.now(timezone.utc)
 
