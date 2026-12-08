@@ -38,6 +38,27 @@ class RunTests(unittest.TestCase):
         self.assertEqual(calls, ["publish"])
         self.assertEqual(new["slots"]["2026-12-14 feed"]["status"], "posted")
 
+    def test_preview_shows_both_versions_with_a_choice(self):
+        sent = []
+
+        class TG:
+            def send_album(self, paths):
+                sent.append(("album", len(paths)))
+
+            def send_text(self, text, buttons=None):
+                sent.append((text, buttons))
+
+        action = run.core.Action("send_preview", "2026-12-14 feed", {
+            "kind": "feed", "item": {"id": "feed-001", "title": "t", "pics": ["a.jpg"]}, "caption": "أولى",
+            "caption_h": "ثانية", "caption_only": False, "can_approve": True, "when": "2026-12-14 21:00"})
+        run.preview(TG(), {}, action)
+        self.assertEqual(sent[0], ("album", 1))
+        self.assertIn("أولى", sent[1][0])
+        self.assertIn("(2026-12-14 feed)", sent[1][0])
+        self.assertIn("ثانية", sent[2][0])
+        self.assertEqual([d for row in sent[2][1] for _, d in row],
+                         ["ok1|2026-12-14 feed", "ok2|2026-12-14 feed", "edit|2026-12-14 feed", "skip|2026-12-14 feed"])
+
 
 if __name__ == "__main__":
     unittest.main()

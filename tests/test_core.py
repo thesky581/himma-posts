@@ -7,7 +7,7 @@ TZ = timezone(timedelta(hours=4))
 CFG = {"utc_offset": 4, "preview": "14:00", "feed_time": "21:00", "story_time": "07:00",
        "story_days": ["Sun", "Tue", "Thu"], "window_hours": 3, "chat_id": "111"}
 MANIFEST = {
-    "feed": [{"id": "feed-001", "title": "أ", "pics": ["posts/feed/001/1.jpg"], "caption": "نص ١"},
+    "feed": [{"id": "feed-001", "title": "أ", "pics": ["posts/feed/001/1.jpg"], "caption": "نص ١", "caption_h": "نص ١ب"},
              {"id": "feed-002", "title": "ب", "pics": ["posts/feed/002/1.jpg", "posts/feed/002/2.jpg"], "caption": "نص ٢"},
              {"id": "feed-003", "title": "ج", "pics": ["posts/feed/003/1.jpg"], "caption": "x" * 2201}],
     "stories": [{"id": "story-01", "title": "س", "pics": ["posts/stories/01/1.jpg", "posts/stories/01/2.jpg"]}],
@@ -22,8 +22,11 @@ def tap(data, chat=111, uid=1):
     return {"update_id": uid, "callback_query": {"id": f"cb{uid}", "data": data, "message": {"chat": {"id": chat}}}}
 
 
-def text(t, chat=111, uid=1):
-    return {"update_id": uid, "message": {"chat": {"id": chat}, "text": t}}
+def text(t, chat=111, uid=1, reply_to=None):
+    msg = {"chat": {"id": chat}, "text": t}
+    if reply_to:
+        msg["reply_to_message"] = {"text": reply_to}
+    return {"update_id": uid, "message": msg}
 
 
 def run(state, now, updates=(), manifest=MANIFEST):
@@ -120,6 +123,37 @@ class Core(unittest.TestCase):
         state, _ = run(state, at(14, 15, 30), [tap("ok|2026-12-14 feed", uid=3)])
         state, actions = run(state, at(14, 21, 5))
         self.assertEqual(kinds(actions, "publish")[0].payload["caption"], "نص معدّل")
+
+    def test_reply_to_preview_replaces_caption_without_tapping(self):
+        state, _ = self.preview_monday()
+        state, actions = run(state, at(14, 15), [text("نصي", reply_to="📅 منشور ... (2026-12-14 feed)")])
+        self.assertEqual(kinds(actions, "send_preview")[0].payload["caption"], "نصي")
+        self.assertEqual(state["slots"]["2026-12-14 feed"]["caption"], "نصي")
+
+    def test_preview_carries_both_versions(self):
+        _, actions = self.preview_monday()
+        p = [a for a in kinds(actions, "send_preview") if a.slot == "2026-12-14 feed"][0].payload
+        self.assertEqual((p["caption"], p["caption_h"]), ("نص ١", "نص ١ب"))
+
+    def test_choosing_second_version_publishes_it(self):
+        state, _ = self.preview_monday()
+        state, _ = run(state, at(14, 15), [tap("ok2|2026-12-14 feed")])
+        state, actions = run(state, at(14, 21, 5))
+        self.assertEqual(kinds(actions, "publish")[0].payload["caption"], "نص ١ب")
+
+    def test_choosing_first_version_publishes_it(self):
+        state, _ = self.preview_monday()
+        state, _ = run(state, at(14, 15), [tap("ok1|2026-12-14 feed")])
+        state, actions = run(state, at(14, 21, 5))
+        self.assertEqual(kinds(actions, "publish")[0].payload["caption"], "نص ١")
+
+    def test_changed_item_while_waiting_is_previewed_again(self):
+        state, _ = self.preview_monday()
+        changed = {**MANIFEST, "feed": [{**MANIFEST["feed"][0], "version": "new"}] + MANIFEST["feed"][1:]}
+        state, actions = run(state, at(14, 16), manifest=changed)
+        self.assertEqual(len(kinds(actions, "send_preview")), 1)
+        state, actions = run(state, at(14, 16, 15), manifest=changed)
+        self.assertEqual(kinds(actions, "send_preview"), [])
 
     def test_edit_after_approval_needs_new_approval(self):
         state, _ = self.preview_monday()

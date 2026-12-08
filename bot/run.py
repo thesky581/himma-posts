@@ -69,6 +69,18 @@ def preview(tg, cfg, a):
     number = int(item["id"].split("-")[1])
     if not p["caption_only"]:
         tg.send_album([ROOT / p for p in item["pics"]])
+    tag = f"({a.slot})"  # replying to a message with this tag edits the post
+    if p["kind"] == "feed" and p.get("caption_h"):
+        head = f"📅 منشور {p['when']} — رقم {number}: {item['title']}"
+        tg.send_text(f"{head}\n\n1️⃣ النسخة ١ (الأصلية):\n\n{p['caption']}\n\n{tag}")
+        second = p["caption_h"]
+        buttons = [[("✅ انشر النسخة ١", f"ok1|{a.slot}"), ("✅ انشر النسخة ٢", f"ok2|{a.slot}")],
+                   [("✏️ عدّل", f"edit|{a.slot}"), ("⏭ أجّل", f"skip|{a.slot}")]]
+        if max(len(second), len(p["caption"])) > core.MAX_CAPTION:
+            second += f"\n\n⚠️ إحدى النسختين أطول من {core.MAX_CAPTION} حرفًا، فلن تُقبل. اضغط ✏️ عدّل وأرسل نصًا أقصر."
+        tg.send_text(f"2️⃣ النسخة ٢ (المحسّنة):\n\n{second}\n\n"
+                     f"اختر نسخة، أو رُدّ (Reply) على أي من الرسالتين بنصك المعدّل. {tag}", buttons=buttons)
+        return
     if p["kind"] == "feed":
         head = f"📅 منشور {p['when']} — رقم {number}: {item['title']}"
         body = p["caption"]
@@ -80,7 +92,7 @@ def preview(tg, cfg, a):
     if not p["can_approve"]:
         body += f"\n\n⚠️ النص {len(p['caption'])} حرفًا، والحد {core.MAX_CAPTION}. اضغط ✏️ عدّل وأرسل نصًا أقصر."
         buttons = buttons[1:]
-    tg.send_text(f"{head}\n\n{body}", buttons=buttons)
+    tg.send_text(f"{head}\n\n{body}\n\n{tag}", buttons=buttons)
 
 
 def publish(ig, tg, cfg, a, state, dry, push=push_state, save=save):

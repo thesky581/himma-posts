@@ -59,7 +59,8 @@ class Telegram:
     def send_text(self, text, buttons=None):
         params = {"chat_id": self.chat_id, "text": text, "disable_web_page_preview": True}
         if buttons:
-            params["reply_markup"] = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in buttons]]}
+            rows = buttons if isinstance(buttons[0], list) else [buttons]  # one row, or a list of rows
+            params["reply_markup"] = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row] for row in rows]}
         return self.call("sendMessage", **params).get("message_id")
 
     def remove_buttons(self, message_id):

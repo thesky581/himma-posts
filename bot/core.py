@@ -4,6 +4,7 @@ tick() is called every ~15 minutes with the time and the new Telegram updates; i
 and a list of Actions for run.py to carry out. Nothing is ever published unless its slot is "approved".
 """
 import copy
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -39,16 +40,22 @@ def _item(manifest, kind, item_id):
 
 
 def _caption(slot, item):
-    return slot["caption"] if slot.get("caption") is not None else item.get("caption")
+    """The owner's own text if they sent one, else the version they chose (2 = the humanized copy)."""
+    if slot.get("caption") is not None:
+        return slot["caption"]
+    if slot.get("choice") == 2 and item.get("caption_h"):
+        return item["caption_h"]
+    return item.get("caption")
 
 
 def _preview(cfg, manifest, key, slot, caption_only=False):
     kind = key.split(" ")[1]
     item = _item(manifest, kind, slot["item"])
-    caption = _caption(slot, item)
+    caption = slot["caption"] if slot.get("caption") is not None else item.get("caption")
+    second = None if slot.get("caption") is not None else item.get("caption_h")
     when = slot_time(cfg, key)
     return Action("send_preview", key, {
-        "kind": kind, "item": item, "caption": caption, "caption_only": caption_only,
+        "kind": kind, "item": item, "caption": caption, "caption_h": second, "caption_only": caption_only,
         "can_approve": caption is None or len(caption) <= MAX_CAPTION,
         "when": f"{when:%Y-%m-%d} {when:%H:%M}"})
 
@@ -90,15 +97,19 @@ def _handle_callback(state, cb, manifest, actions):
         return answer("نُشر مسبقًا")
     if slot["status"] in ("missed", "skipped"):
         return answer("فات موعده؛ سيعود في المعاينة القادمة")
-    if action == "ok":
+    if action in ("ok", "ok1", "ok2"):
+        if action != "ok":
+            slot["choice"] = int(action[-1])
         caption = _caption(slot, _item(manifest, kind, slot["item"]))
         if caption is not None and len(caption) > MAX_CAPTION:
             return answer(f"النص أطول من {MAX_CAPTION} حرفًا بـ {len(caption) - MAX_CAPTION}؛ اضغط ✏️ عدّل", clear=False)
         slot["status"] = "approved"
-        answer(f"✅ تمت الموافقة على ({key})، سيُنشر في موعده")
+        which = "" if slot.get("caption") is not None or action == "ok" else f" بالنسخة {action[-1]}"
+        answer(f"✅ تمت الموافقة على ({key}){which}، سيُنشر في موعده")
     elif action == "edit" and kind == "feed":
         state["awaiting_edit"] = key
-        answer("✏️ أرسل الآن النص الجديد كاملًا في رسالة واحدة، وسأعرضه عليك للموافقة.")
+        answer("✏️ انسخ إحدى النسختين، وعدّلها، ثم أرسلها هنا كاملة في رسالة واحدة، وسأعرضها عليك للموافقة.\n"
+               "وفي المرات القادمة يكفي أن ترد (Reply) على رسالة المنشور بالنص الجديد، دون الضغط على عدّل.")
     elif action == "skip":
         slot["status"] = "skipped"
         answer(f"⏭ أُجّل ({key})؛ سيعود في المعاينة القادمة")
@@ -124,14 +135,20 @@ def _handle_message(state, msg, cfg, manifest, actions):
         actions.append(_text("▶️ استُؤنف النشر."))
     elif t in ("/status", "/start"):
         actions.append(_text(_status_text(state, manifest)))
-    elif t and state["awaiting_edit"]:
-        key = state["awaiting_edit"]
+    elif t and (_replied_key(msg) or state["awaiting_edit"]):
+        key = _replied_key(msg) or state["awaiting_edit"]
         state["awaiting_edit"] = None
         slot = state["slots"].get(key)
         if slot and slot["status"] in ("previewed", "approved"):
             slot["caption"] = t
             slot["status"] = "previewed"
             actions.append(_preview(cfg, manifest, key, slot, caption_only=True))
+
+
+def _replied_key(msg):
+    """A reply to a preview message edits that post: its text ends with the post's key, e.g. (2026-12-14 feed)."""
+    m = re.search(r"\d{4}-\d{2}-\d{2} feed", (msg.get("reply_to_message") or {}).get("text") or "")
+    return m.group(0) if m else None
 
 
 def tick(state: dict, now: datetime, updates: list, manifest: dict, cfg: dict):
@@ -177,6 +194,14 @@ def tick(state: dict, now: datetime, updates: list, manifest: dict, cfg: dict):
                 actions.append(_text(f"🏁 انتهت {' و'.join(ended)} الجاهزة. أخبر Claude ليجهّز المزيد."))
 
     for key, slot in sorted(state["slots"].items()):
+        kind = key.split(" ")[1]
+        if slot["status"] == "previewed" and slot.get("caption") is None:
+            item = _item(manifest, kind, slot["item"])
+            if item.get("version") != slot.get("version"):  # changed while waiting: show the new one
+                slot["version"] = item.get("version")
+                actions.append(_text(f"🔄 حدّثتُ ({key})، فهذه معاينته الجديدة."))
+                actions.append(_preview(cfg, manifest, key, slot))
+                continue
         if slot["status"] == "publishing":  # an earlier run stopped in the middle of publishing
             actions.append(_uncertain(key, slot, "توقف النشر في منتصفه"))
             continue
