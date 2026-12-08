@@ -1,5 +1,5 @@
 {
- "next_feed": 0,
+ "next_feed": 1,
  "next_story": 0,
  "tg_offset": 610197485,
  "paused": false,
@@ -8,7 +8,7 @@
  "slots": {
   "2026-12-08 feed": {
    "item": "feed-001",
-   "status": "previewed",
+   "status": "posted",
    "caption": null,
    "reminded": false,
    "errors": 0,
