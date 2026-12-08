@@ -1,8 +1,7 @@
 """Turn a post's pictures into still videos that carry a Quran recitation, so an automatic post has sound.
 
-Each picture becomes one video that shows the picture without moving. Every slide plays the whole passage
-from its start (a recitation is never cut in the middle). Ayat come from everyayah.com, one file per ayah;
-a passage stops at the last whole ayah that fits in Instagram's 60 seconds. Needs ffmpeg and ffprobe.
+Each picture becomes one video that shows the picture without moving. The recitation goes on from slide to
+slide (see slide_tracks). Ayat come from everyayah.com, one file per ayah. Needs ffmpeg and ffprobe.
 """
 import shutil
 import subprocess
@@ -25,34 +24,63 @@ def duration(audio) -> float:
     return float(out.strip())
 
 
-def build_track(sound, work, opener=urllib.request.urlopen) -> Path:
-    """Download the passage's ayat and join them, keeping only whole ayat that fit."""
-    work = Path(work)
-    work.mkdir(parents=True, exist_ok=True)
-    parts, total = [], 0.0
-    for surah, ayah in sound["ayat"]:
-        part = work / f"{surah:03d}{ayah:03d}.mp3"
+def _download(sound, index, work, opener):
+    surah, ayah = sound["ayat"][index]
+    part = Path(work) / f"{surah:03d}{ayah:03d}.mp3"
+    if not part.exists():
         with opener(AYAH_URL.format(reciter=sound["reciter"], surah=surah, ayah=ayah), timeout=60) as reply:
             part.write_bytes(reply.read())
-        length = duration(part)
-        if parts and total + length > MAX_SECONDS - 1:
-            break
-        parts.append(part)
-        total += length
-    listing = work / "list.txt"
+    return part
+
+
+def _join(parts, out):
+    listing = out.with_suffix(".txt")
     listing.write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
-    track = work / "track.m4a"
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing),
-                    "-c:a", "aac", "-b:a", "128k", "-ar", "44100", str(track)], check=True)
-    return track
+                    "-c:a", "aac", "-b:a", "128k", "-ar", "44100", str(out)], check=True)
+    return out
 
 
-def make_videos(pictures, track, out_dir) -> list:
+def slide_tracks(sound, slides, work, opener=urllib.request.urlopen) -> list:
+    """One recitation per slide. A single picture gets the chosen passage. Several slides continue the
+    recitation: slide 1 starts at the chosen ayah, slide 2 goes on with the next ayah, and so on; a short ayah
+    is joined with the next so each slide lasts at least MIN_SECONDS. Never cut inside an ayah (except an ayah
+    longer than a whole video). If the surah ends first, the remaining slides start again from the beginning."""
+    work = Path(work)
+    work.mkdir(parents=True, exist_ok=True)
+    if slides == 1:
+        parts, total = [], 0.0
+        for i in range(sound.get("pick", len(sound["ayat"]))):
+            part = _download(sound, i, work, opener)
+            length = duration(part)
+            if parts and total + length > MAX_SECONDS - 1:
+                break
+            parts.append(part)
+            total += length
+        return [_join(parts, work / "slide1.m4a")]
+    tracks, index = [], 0
+    for n in range(1, slides + 1):
+        parts, total = [], 0.0
+        while total < MIN_SECONDS:
+            if index >= len(sound["ayat"]):
+                index = 0
+            part = _download(sound, index, work, opener)
+            length = duration(part)
+            if parts and total + length > MAX_SECONDS - 1:
+                break
+            parts.append(part)
+            total += length
+            index += 1
+        tracks.append(_join(parts, work / f"slide{n}.m4a"))
+    return tracks
+
+
+def make_videos(pictures, tracks, out_dir) -> list:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    length = min(max(duration(track) + 0.8, MIN_SECONDS), MAX_SECONDS + 1)
     files = []
-    for i, picture in enumerate(pictures, 1):
+    for i, (picture, track) in enumerate(zip(pictures, tracks), 1):
+        length = min(max(duration(track) + 0.6, MIN_SECONDS), MAX_SECONDS + 1)
         out = out_dir / f"{i}.mp4"
         subprocess.run([
             "ffmpeg", "-y", "-v", "error",

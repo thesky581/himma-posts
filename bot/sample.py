@@ -1,6 +1,6 @@
 """One-off test of posts with sound (run by .github/workflows/sample.yml). Publishes NOTHING.
 
-    python -m bot.sample build feed-001 sounds/alafasy-096014.mp3   -> media/feed-001/1.mp4 ...
+    python -m bot.sample build feed-001   -> media/feed-001/1.mp4 ...
     (the workflow then pushes media/ to the 'media' branch so Instagram can fetch it)
     python -m bot.sample check feed-001                                -> sends the videos to Telegram and asks
                                                                           Instagram to PREPARE them (not publish)
@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from bot.instagram import Instagram
-from bot.media import make_videos
+from bot import media
 from bot.telegram import Telegram
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,7 +27,9 @@ def main():
     post = item(item_id)
     out = ROOT / "media" / item_id
     if step == "build":
-        files = make_videos([ROOT / p for p in post["pics"]], ROOT / sys.argv[3], out)
+        sound = json.loads((ROOT / "sounds.json").read_text(encoding="utf-8"))[item_id]
+        pictures = [ROOT / p for p in post["pics"]]
+        files = media.make_videos(pictures, media.slide_tracks(sound, len(pictures), ROOT / "media-work"), out)
         print("made", [f"{f.name} {f.stat().st_size // 1024} KB" for f in files])
         return
     tg = Telegram(os.environ["TG_TOKEN"], os.environ["TG_CHAT_ID"])

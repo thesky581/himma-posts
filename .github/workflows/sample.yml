@@ -8,9 +8,6 @@ on:
       item:
         description: "Post id"
         default: "feed-001"
-      sound:
-        description: "Sound file in the repo"
-        default: "sounds/alafasy-096014.mp3"
 
 permissions:
   contents: write
@@ -27,7 +24,7 @@ jobs:
       - name: Install ffmpeg
         run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: Make the videos
-        run: python -m bot.sample build "${{ inputs.item }}" "${{ inputs.sound }}"
+        run: python -m bot.sample build "${{ inputs.item }}"
       - name: Put them online (branch 'media', replaced each time)
         id: media
         env:

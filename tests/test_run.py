@@ -84,10 +84,11 @@ class RunTests(unittest.TestCase):
 
 
 class TrackTests(unittest.TestCase):
-    def test_passage_keeps_only_whole_ayat_that_fit(self):
+    def tracks(self, lengths, slides, sound):
         from bot import media
         import tempfile
-        lengths = iter([25.0, 25.0, 25.0])
+        lengths = iter(lengths)
+        joined = []
 
         class Reply:
             def __enter__(self):
@@ -99,17 +100,25 @@ class TrackTests(unittest.TestCase):
             def read(self):
                 return b"mp3"
 
-        saved = media.duration, media.subprocess.run
+        saved = media.duration, media.subprocess.run, media._join
         media.duration = lambda path: next(lengths)
-        media.subprocess.run = lambda *a, **k: None
+        media._join = lambda parts, out: joined.append([p.stem for p in parts]) or out
         try:
             with tempfile.TemporaryDirectory() as work:
-                media.build_track({"ayat": [[2, 1], [2, 2], [2, 3]], "reciter": "r"}, work,
-                                  opener=lambda url, timeout: Reply())
-                listed = (run.Path(work) / "list.txt").read_text(encoding="utf-8")
+                media.slide_tracks(sound, slides, work, opener=lambda url, timeout: Reply())
         finally:
-            media.duration, media.subprocess.run = saved
-        self.assertEqual(listed, "file '002001.mp3'\nfile '002002.mp3'\n")
+            media.duration, media.subprocess.run, media._join = saved
+        return joined
+
+    def test_slides_continue_the_recitation_ayah_by_ayah(self):
+        sound = {"ayat": [[96, 14], [96, 15], [96, 16], [96, 17]], "reciter": "r", "pick": 1}
+        # 96:15 is short (3 s), so it shares slide 2 with 96:16
+        self.assertEqual(self.tracks([6, 3, 4, 7], 3, sound),
+                         [["096014"], ["096015", "096016"], ["096017"]])
+
+    def test_one_picture_gets_the_whole_chosen_passage_that_fits(self):
+        sound = {"ayat": [[2, 1], [2, 2], [2, 3], [2, 4]], "reciter": "r", "pick": 3}
+        self.assertEqual(self.tracks([25, 25, 25], 1, sound), [["002001", "002002"]])
 
 
 if __name__ == "__main__":

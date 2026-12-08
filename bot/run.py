@@ -68,10 +68,11 @@ def sound_videos(cfg, item, online=False):
     """The post's pictures as still videos with its recitation. online: also put them on the 'media'
     branch and return Instagram-readable links."""
     media.ensure_ffmpeg()
-    track = media.build_track(item["sound"], ROOT / "media-work" / item["id"])
+    pictures = [ROOT / p for p in item["pics"]]
+    tracks = media.slide_tracks(item["sound"], len(pictures), ROOT / "media-work" / item["id"])
     folder = ROOT / "media"
     subprocess.run(["rm", "-rf", str(folder)], check=False)
-    files = media.make_videos([ROOT / p for p in item["pics"]], track, folder / item["id"])
+    files = media.make_videos(pictures, tracks, folder / item["id"])
     if not online:
         return files, []
     sha = media.push_media(folder, cfg["repo"], os.environ["GITHUB_TOKEN"])
