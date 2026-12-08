@@ -68,7 +68,7 @@ def preview(tg, cfg, a):
     p, item = a.payload, a.payload["item"]
     number = int(item["id"].split("-")[1])
     if not p["caption_only"]:
-        tg.send_album(picture_urls(cfg, item))
+        tg.send_album([ROOT / p for p in item["pics"]])
     if p["kind"] == "feed":
         head = f"📅 منشور {p['when']} — رقم {number}: {item['title']}"
         body = p["caption"]
@@ -154,9 +154,13 @@ def main():
             if a.kind == "send_preview":
                 try:
                     preview(tg, cfg, a)
-                except Exception:
+                except Exception as e:
                     if not a.payload["caption_only"]:
                         state["slots"].pop(a.slot, None)  # never shown, so try again next run
+                    try:
+                        tg.send_text(f"⚠️ تعذّر إرسال معاينة ({a.slot}): {e}\nسأحاول مرة أخرى في الدورة القادمة.")
+                    except Exception:  # noqa: BLE001
+                        pass
                     raise
             elif a.kind == "send_text":
                 send(tg, a)

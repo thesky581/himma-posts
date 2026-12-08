@@ -2,6 +2,8 @@
 import json
 import urllib.error
 import urllib.request
+import uuid
+from pathlib import Path
 
 
 class Telegram:
@@ -23,11 +25,36 @@ class Telegram:
     def get_updates(self, offset):
         return self.call("getUpdates", offset=offset, timeout=0, allowed_updates=["message", "callback_query"])
 
-    def send_album(self, urls):
-        if len(urls) == 1:
-            self.call("sendPhoto", chat_id=self.chat_id, photo=urls[0])
+    def _upload(self, method, fields, files):
+        """multipart/form-data POST: fields are plain values, files are {name: path}."""
+        boundary = uuid.uuid4().hex
+        parts = []
+        for name, value in fields.items():
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+        for name, path in files.items():
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{Path(path).name}"\r\n'
+                         f"Content-Type: image/jpeg\r\n\r\n".encode() + Path(path).read_bytes() + b"\r\n")
+        body = b"".join(parts) + f"--{boundary}--\r\n".encode()
+        req = urllib.request.Request(self.base + method, data=body, method="POST",
+                                     headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        try:
+            with self.opener(req, timeout=120) as reply:
+                data = json.loads(reply.read())
+        except urllib.error.HTTPError as e:
+            data = json.loads(e.read() or b"{}")
+        if not data.get("ok"):
+            raise RuntimeError(f"Telegram {method}: {data.get('description')}")
+        return data["result"]
+
+    def send_album(self, paths):
+        """Uploads the picture files themselves (Telegram cannot always fetch them from a link)."""
+        paths = list(paths)[:10]
+        if len(paths) == 1:
+            self._upload("sendPhoto", {"chat_id": self.chat_id}, {"photo": paths[0]})
         else:
-            self.call("sendMediaGroup", chat_id=self.chat_id, media=[{"type": "photo", "media": u} for u in urls[:10]])
+            media = [{"type": "photo", "media": f"attach://p{i}"} for i in range(len(paths))]
+            self._upload("sendMediaGroup", {"chat_id": self.chat_id, "media": json.dumps(media)},
+                         {f"p{i}": p for i, p in enumerate(paths)})
 
     def send_text(self, text, buttons=None):
         params = {"chat_id": self.chat_id, "text": text, "disable_web_page_preview": True}

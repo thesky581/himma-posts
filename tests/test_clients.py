@@ -96,13 +96,31 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(sent["reply_markup"]["inline_keyboard"],
                          [[{"text": "✅ انشر", "callback_data": "ok|k"}, {"text": "⏭ أجّل", "callback_data": "skip|k"}]])
 
-    def test_album_uses_media_group_for_several(self):
-        op = FakeOpener([("sendMediaGroup", {"ok": True, "result": []}), ("sendPhoto", {"ok": True, "result": {}})])
-        tg = Telegram("T", "111", opener=op)
-        tg.send_album(["u1", "u2"])
-        tg.send_album(["u3"])
-        self.assertEqual([m["media"] for m in op.calls[0][2]["media"]], ["u1", "u2"])
-        self.assertIn("sendPhoto", op.calls[1][1])
+    def test_album_uploads_the_files_themselves(self):
+        import tempfile
+        from pathlib import Path
+        sent = []
+
+        def opener(req, timeout=None):
+            sent.append((req.full_url, req.get_header("Content-type"), req.data))
+            return io.BytesIO(b'{"ok": true, "result": []}')
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for i in (1, 2):
+                p = Path(d) / f"{i}.jpg"
+                p.write_bytes(b"JPEGDATA%d" % i)
+                paths.append(p)
+            tg = Telegram("T", "111", opener=opener)
+            tg.send_album(paths)
+            tg.send_album(paths[:1])
+        url, ctype, body = sent[0]
+        self.assertIn("sendMediaGroup", url)
+        self.assertTrue(ctype.startswith("multipart/form-data"))
+        self.assertIn(b"attach://p0", body)
+        self.assertIn(b"JPEGDATA1", body)
+        self.assertIn(b"JPEGDATA2", body)
+        self.assertIn("sendPhoto", sent[1][0])
+        self.assertIn(b"JPEGDATA1", sent[1][2])
 
     def test_error_reply_raises(self):
         op = FakeOpener([("sendMessage", {"ok": False, "description": "chat not found"})])
