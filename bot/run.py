@@ -128,10 +128,18 @@ def hand_over(tg, a, state):
 
 def send_ready(tg, item, caption):
     number = int(item["id"].split("-")[1])
-    tg.send_album([ROOT / x for x in item["pics"]])
+    files, what = [ROOT / x for x in item["pics"]], "الصورة"
+    if os.environ.get("GITHUB_ACTIONS"):  # on GitHub: send the hook as a video, so music can be added to the Reel
+        try:
+            media.ensure_ffmpeg()
+            (ROOT / "media").mkdir(exist_ok=True)
+            files, what = [media.still_video(files[0], ROOT / "media" / f"{item['id']}.mp4")], "الفيديو"
+        except Exception:  # noqa: BLE001  the picture still works
+            traceback.print_exc()
+    tg.send_album(files)
     tg.send_text(caption)
     tip = f"\n🎵 صوت مقترح: ابحث في موسيقى إنستغرام عن «{item['sound']['label'].split('،')[0]}»" if item.get("sound") else ""
-    tg.send_text(f"📲 حان وقت المنشور {number}: احفظ الصورة، وانسخ النص الذي فوق هذه الرسالة، ثم انشره Reel من إنستغرام (➕ ثم Reel)، واجعل مدتها نحو ٧ ثوانٍ، وأضف الصوت.{tip}")
+    tg.send_text(f"📲 حان وقت المنشور {number}: احفظ {what}، وانسخ النص الذي فوق هذه الرسالة، ثم انشره Reel من إنستغرام (➕ ثم Reel)، وأضف الصوت.{tip}")
 
 
 def publish(ig, tg, cfg, a, state, dry, push=push_state, save=save):

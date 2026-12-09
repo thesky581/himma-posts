@@ -18,6 +18,18 @@ def ensure_ffmpeg():
         subprocess.run("sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg", shell=True, check=True)
 
 
+REEL_SECONDS = 30   # the hook picture as a silent video, so the owner can post it as a Reel and add music
+
+
+def still_video(picture, out, seconds=REEL_SECONDS):
+    """One picture as a still video with a silent sound track (Instagram adds music to videos, not to a lone picture)."""
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", "30", "-i", str(picture),
+                    "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", str(seconds),
+                    "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p", "-vf", "scale=1080:1920",
+                    "-c:a", "aac", "-b:a", "64k", "-shortest", "-movflags", "+faststart", str(out)], check=True)
+    return out
+
+
 def duration(audio) -> float:
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(audio)],
                          check=True, capture_output=True, text=True).stdout
