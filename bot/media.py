@@ -3,6 +3,7 @@
 Each picture becomes one video that shows the picture without moving. The recitation goes on from slide to
 slide (see slide_tracks). Ayat come from everyayah.com, one file per ayah. Needs ffmpeg and ffprobe.
 """
+import os
 import shutil
 import subprocess
 import urllib.request
@@ -18,13 +19,13 @@ def ensure_ffmpeg():
         subprocess.run("sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg", shell=True, check=True)
 
 
-REEL_SECONDS = 30   # the hook picture as a silent video, so the owner can post it as a Reel and add music
+REEL_SECONDS = int(os.environ.get("REEL_SECONDS") or 30)   # the hook picture as a silent video, so the owner can post it as a Reel and add music
 
 
-def still_video(picture, out, seconds=REEL_SECONDS):
+def still_video(picture, out, seconds=None):
     """One picture as a still video with a silent sound track (Instagram adds music to videos, not to a lone picture)."""
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-framerate", "30", "-i", str(picture),
-                    "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", str(seconds),
+                    "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", str(seconds or REEL_SECONDS),
                     "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p", "-vf", "scale=1080:1920",
                     "-c:a", "aac", "-b:a", "64k", "-shortest", "-movflags", "+faststart", str(out)], check=True)
     return out

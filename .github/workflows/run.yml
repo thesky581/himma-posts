@@ -13,6 +13,10 @@ on:
         description: "Send this post ready-to-post now, e.g. feed-001 (changes nothing)"
         type: string
         default: ""
+      seconds:
+        description: "Length of the video for --send (default 30)"
+        type: string
+        default: ""
 
 concurrency:
   group: himma-bot
@@ -40,6 +44,7 @@ jobs:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           DRY_RUN: ${{ vars.DRY_RUN }}
           GITHUB_TOKEN: ${{ github.token }}
+          REEL_SECONDS: ${{ inputs.seconds }}
         run: python -m bot.run ${{ inputs.whoami && '--whoami' || '' }} ${{ inputs.send && format('--send {0}', inputs.send) || '' }}
       - name: Save state
         if: always()
