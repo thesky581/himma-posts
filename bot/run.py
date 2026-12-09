@@ -131,7 +131,7 @@ def send_ready(tg, item, caption):
     tg.send_album([ROOT / x for x in item["pics"]])
     tg.send_text(caption)
     tip = f"\n🎵 صوت مقترح: ابحث في موسيقى إنستغرام عن «{item['sound']['label'].split('،')[0]}»" if item.get("sound") else ""
-    tg.send_text(f"📲 حان وقت المنشور {number}: احفظ الصور، وانسخ النص الذي فوق هذه الرسالة، ثم انشره Reel من إنستغرام (➕ ثم Reel)، واجعل كل صورة نحو ٥ ثوانٍ، وأضف الصوت.{tip}")
+    tg.send_text(f"📲 حان وقت المنشور {number}: احفظ الصورة، وانسخ النص الذي فوق هذه الرسالة، ثم انشره Reel من إنستغرام (➕ ثم Reel)، واجعل مدتها نحو ٧ ثوانٍ، وأضف الصوت.{tip}")
 
 
 def publish(ig, tg, cfg, a, state, dry, push=push_state, save=save):
