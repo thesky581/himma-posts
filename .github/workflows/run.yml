@@ -14,7 +14,7 @@ on:
         type: string
         default: ""
       seconds:
-        description: "Length of the video for --send (default 30)"
+        description: "Length of the video for --send (default 60)"
         type: string
         default: ""
 

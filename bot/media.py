@@ -19,7 +19,7 @@ def ensure_ffmpeg():
         subprocess.run("sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg", shell=True, check=True)
 
 
-REEL_SECONDS = int(os.environ.get("REEL_SECONDS") or 30)   # the hook picture as a silent video, so the owner can post it as a Reel and add music
+REEL_SECONDS = int(os.environ.get("REEL_SECONDS") or 60)   # the hook picture as a silent video, so the owner can post it as a Reel and add music
 
 
 def still_video(picture, out, seconds=None):
