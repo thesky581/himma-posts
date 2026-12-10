@@ -28,7 +28,7 @@
    "item": "story-01",
    "status": "previewed",
    "caption": null,
-   "reminded": false,
+   "reminded": true,
    "errors": 0,
    "version": "c6eb34988ddcd567",
    "frames_done": 0
