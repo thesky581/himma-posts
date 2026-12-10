@@ -126,16 +126,42 @@ def hand_over(tg, a, state):
     return state, []
 
 
-def send_ready(tg, item, caption):
+def at(hhmm):
+    """19:00 -> الساعة 7:00 مساءً"""
+    h, m = map(int, hhmm.split(":"))
+    return f"الساعة {h % 12 or 12}:{m:02d} {'مساءً' if h >= 12 else 'صباحًا'}"
+
+
+def send_day_post(tg, a):
+    """Manual mode, sent at preview time: the video, both caption versions, then when to post it."""
+    p, item = a.payload, a.payload["item"]
     number = int(item["id"].split("-")[1])
-    files, what = [ROOT / x for x in item["pics"]], "الصورة"
+    files = video_or_picture(item)
+    tg.send_album(files)
+    tg.send_text(f"1️⃣ النسخة ١ (الأصلية):\n\n{p['caption']}")
+    if p.get("caption_h"):
+        tg.send_text(f"2️⃣ النسخة ٢ (المحسّنة):\n\n{p['caption_h']}")
+    tip = f"\n🎵 صوت مقترح: ابحث في موسيقى إنستغرام عن «{item['sound']['label'].split('،')[0]}»" if item.get("sound") else ""
+    tg.send_text(f"📲 المنشور {number} «{item['title']}»: انشره {at(p['time'])}.\n"
+                 f"احفظ {'الفيديو' if files[0].suffix == '.mp4' else 'الصورة'}، وانسخ إحدى النسختين، ثم انشره Reel (➕ ثم Reel) وأضف الصوت.{tip}")
+
+
+def video_or_picture(item):
+    files = [ROOT / x for x in item["pics"]]
     if os.environ.get("GITHUB_ACTIONS"):  # on GitHub: send the hook as a video, so music can be added to the Reel
         try:
             media.ensure_ffmpeg()
             (ROOT / "media").mkdir(exist_ok=True)
-            files, what = [media.still_video(files[0], ROOT / "media" / f"{item['id']}.mp4")], "الفيديو"
+            return [media.still_video(files[0], ROOT / "media" / f"{item['id']}.mp4")]
         except Exception:  # noqa: BLE001  the picture still works
             traceback.print_exc()
+    return files
+
+
+def send_ready(tg, item, caption):
+    number = int(item["id"].split("-")[1])
+    files = video_or_picture(item)
+    what = "الفيديو" if files[0].suffix == ".mp4" else "الصورة"
     tg.send_album(files)
     tg.send_text(caption)
     tip = f"\n🎵 صوت مقترح: ابحث في موسيقى إنستغرام عن «{item['sound']['label'].split('،')[0]}»" if item.get("sound") else ""
@@ -235,6 +261,15 @@ def main():
                     raise
             elif a.kind == "send_text":
                 send(tg, a)
+            elif a.kind == "hand_over":
+                try:
+                    send_day_post(tg, a)
+                except Exception as e:
+                    try:
+                        tg.send_text(f"⚠️ تعذّر إرسال ({a.slot}): {e}\nأخبر Claude ليرسله لك.")
+                    except Exception:  # noqa: BLE001
+                        pass
+                    raise
             elif a.kind == "answer_callback":
                 p = a.payload
                 for step in (lambda: tg.answer_callback(p["id"], p["text"][:190]),

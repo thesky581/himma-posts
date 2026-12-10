@@ -11,5 +11,10 @@
   "window_hours": 3,
   "repo": "thesky581/himma-posts",
   "branch": "main",
-  "manual": true
+  "manual": true,
+  "post_times": [
+    "19:00",
+    "21:00",
+    "23:00"
+  ]
 }

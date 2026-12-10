@@ -31,7 +31,7 @@ def _clock(cfg, hhmm, day):
 
 
 def slot_time(cfg, slot):
-    day, kind = slot.split(" ")
+    day, kind = slot.split(" ")[:2]  # manual days add a number: "2026-12-14 feed 2"
     return _clock(cfg, cfg["feed_time"] if kind == "feed" else cfg["story_time"], datetime.fromisoformat(day))
 
 
@@ -171,11 +171,15 @@ def tick(state: dict, now: datetime, updates: list, manifest: dict, cfg: dict):
     if not state["paused"]:
         today = now.date()
         if now >= _clock(cfg, cfg["preview"], today):
-            due = [(f"{today} feed", "feed")]
+            ended = []
+            if cfg.get("manual"):  # the owner posts by hand: send the whole day's posts at once, ready to post
+                _hand_over_day(state, manifest, cfg, today, actions, ended)
+                due = []
+            else:
+                due = [(f"{today} feed", "feed")]
             tomorrow = today + timedelta(days=1)
             if DAY_NAMES[tomorrow.weekday()] in cfg["story_days"]:
                 due.append((f"{tomorrow} story", "story"))
-            ended = []
             for key, kind in due:
                 items = manifest["feed" if kind == "feed" else "stories"]
                 index = state[f"next_{kind}"]
@@ -229,6 +233,28 @@ def tick(state: dict, now: datetime, updates: list, manifest: dict, cfg: dict):
     oldest = (now - timedelta(days=KEEP_DAYS)).date().isoformat()
     state["slots"] = {k: v for k, v in state["slots"].items() if k[:10] >= oldest}
     return state, actions
+
+
+def _hand_over_day(state, manifest, cfg, today, actions, ended):
+    """Manual mode: one slot per posting time ("<day> feed", "<day> feed 2", ...), all sent at preview time.
+    They count as posted once sent: the owner posts them by hand at the times given."""
+    if f"{today} feed" in state["slots"]:
+        return
+    items = manifest["feed"]
+    times = cfg.get("post_times") or [cfg["feed_time"]]
+    for n, hhmm in enumerate(times, 1):
+        index = state["next_feed"]
+        if index >= len(items):
+            if "feed" not in state["done_notified"]:
+                state["done_notified"].append("feed")
+                ended.append("المنشورات")
+            return
+        item, key = items[index], f"{today} feed" + ("" if n == 1 else f" {n}")
+        state["slots"][key] = {"item": item["id"], "status": "posted", "caption": None, "reminded": False,
+                               "errors": 0, "version": item.get("version"), "frames_done": 0, "handed": True}
+        state["next_feed"] = index + 1
+        actions.append(Action("hand_over", key, {"item": item, "caption": item.get("caption"),
+                                                 "caption_h": item.get("caption_h"), "time": hhmm}))
 
 
 def _uncertain(key, slot, why):

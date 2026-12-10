@@ -303,5 +303,31 @@ class Core(unittest.TestCase):
         self.assertEqual(len(kinds(actions, "send_text")), 1)
 
 
+class ManualDay(unittest.TestCase):
+    CFG = {**CFG, "manual": True, "post_times": ["19:00", "21:00", "23:00"]}
+
+    def tick(self, state, now):
+        return core.tick(state, now, [], MANIFEST, self.CFG)
+
+    def test_whole_day_sent_at_preview_time(self):
+        state, actions = self.tick(core.new_state(), at(14, 13, 50))
+        self.assertEqual(kinds(actions, "hand_over"), [])
+        state, actions = self.tick(state, at(14, 14, 5))
+        sent = kinds(actions, "hand_over")
+        self.assertEqual([a.payload["item"]["id"] for a in sent], ["feed-001", "feed-002", "feed-003"])
+        self.assertEqual([a.payload["time"] for a in sent], ["19:00", "21:00", "23:00"])
+        self.assertEqual(sent[0].payload["caption_h"], "نص ١ب")
+        self.assertEqual(state["next_feed"], 3)
+        self.assertEqual(sorted(k for k in state["slots"] if "feed" in k), ["2026-12-14 feed", "2026-12-14 feed 2", "2026-12-14 feed 3"])
+        state, actions = self.tick(state, at(14, 23, 30))  # nothing more that day, no reminders
+        self.assertEqual([a for a in actions if a.kind != "send_preview"], [])
+
+    def test_list_runs_out(self):
+        state, _ = self.tick(core.new_state(), at(14, 14, 5))
+        state, actions = self.tick(state, at(15, 14, 5))
+        self.assertEqual(kinds(actions, "hand_over"), [])
+        self.assertTrue(any("انتهت" in a.payload["text"] for a in kinds(actions, "send_text")))
+
+
 if __name__ == "__main__":
     unittest.main()
