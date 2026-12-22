@@ -6,15 +6,6 @@
  "awaiting_edit": null,
  "done_notified": [],
  "slots": {
-  "2026-12-08 feed": {
-   "item": "feed-001",
-   "status": "posted",
-   "caption": null,
-   "reminded": false,
-   "errors": 0,
-   "version": "d808e75acee9ad19",
-   "frames_done": 0
-  },
   "2026-12-09 feed": {
    "item": "feed-002",
    "status": "posted",
