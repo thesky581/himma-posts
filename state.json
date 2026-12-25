@@ -1,5 +1,5 @@
 {
- "next_feed": 49,
+ "next_feed": 52,
  "next_story": 0,
  "tg_offset": 610197485,
  "paused": false,
@@ -477,6 +477,36 @@
    "reminded": false,
    "errors": 0,
    "version": "449034bf43971d38",
+   "frames_done": 0,
+   "handed": true
+  },
+  "2026-12-25 feed": {
+   "item": "feed-050",
+   "status": "posted",
+   "caption": null,
+   "reminded": false,
+   "errors": 0,
+   "version": "690be32d81972a82",
+   "frames_done": 0,
+   "handed": true
+  },
+  "2026-12-25 feed 2": {
+   "item": "feed-051",
+   "status": "posted",
+   "caption": null,
+   "reminded": false,
+   "errors": 0,
+   "version": "915760f6c775083f",
+   "frames_done": 0,
+   "handed": true
+  },
+  "2026-12-25 feed 3": {
+   "item": "feed-052",
+   "status": "posted",
+   "caption": null,
+   "reminded": false,
+   "errors": 0,
+   "version": "a79457ccc8c37abf",
    "frames_done": 0,
    "handed": true
   }
