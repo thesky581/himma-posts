@@ -1,5 +1,5 @@
 {
- "next_feed": 58,
+ "next_feed": 61,
  "next_story": 0,
  "tg_offset": 610197485,
  "paused": false,
@@ -479,6 +479,45 @@
    "version": "50d222ad010bc220",
    "frames_done": 0,
    "handed": true
+  },
+  "2026-12-28 feed": {
+   "item": "feed-059",
+   "status": "posted",
+   "caption": null,
+   "reminded": false,
+   "errors": 0,
+   "version": "aa381514799a67d9",
+   "frames_done": 0,
+   "handed": true
+  },
+  "2026-12-28 feed 2": {
+   "item": "feed-060",
+   "status": "posted",
+   "caption": null,
+   "reminded": false,
+   "errors": 0,
+   "version": "49e9b7c9a2b19ce9",
+   "frames_done": 0,
+   "handed": true
+  },
+  "2026-12-28 feed 3": {
+   "item": "feed-061",
+   "status": "posted",
+   "caption": null,
+   "reminded": false,
+   "errors": 0,
+   "version": "5daa034282c86444",
+   "frames_done": 0,
+   "handed": true
+  },
+  "2026-12-29 story": {
+   "item": "story-01",
+   "status": "previewed",
+   "caption": null,
+   "reminded": false,
+   "errors": 0,
+   "version": "c6eb34988ddcd567",
+   "frames_done": 0
   }
  },
  "carry_frames": {}
