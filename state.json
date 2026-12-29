@@ -6,45 +6,6 @@
  "awaiting_edit": null,
  "done_notified": [],
  "slots": {
-  "2026-12-15 story": {
-   "item": "story-01",
-   "status": "missed",
-   "caption": null,
-   "reminded": true,
-   "errors": 0,
-   "version": "c6eb34988ddcd567",
-   "frames_done": 0
-  },
-  "2026-12-15 feed": {
-   "item": "feed-020",
-   "status": "posted",
-   "caption": null,
-   "reminded": false,
-   "errors": 0,
-   "version": "7496c3d5d2805919",
-   "frames_done": 0,
-   "handed": true
-  },
-  "2026-12-15 feed 2": {
-   "item": "feed-021",
-   "status": "posted",
-   "caption": null,
-   "reminded": false,
-   "errors": 0,
-   "version": "bc7a930a7f2fc1ca",
-   "frames_done": 0,
-   "handed": true
-  },
-  "2026-12-15 feed 3": {
-   "item": "feed-022",
-   "status": "posted",
-   "caption": null,
-   "reminded": false,
-   "errors": 0,
-   "version": "838ebe753daec174",
-   "frames_done": 0,
-   "handed": true
-  },
   "2026-12-16 feed": {
    "item": "feed-023",
    "status": "posted",
